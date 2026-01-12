@@ -4,30 +4,34 @@ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 const connectDB = require('./config/db');
-
+const app = express();
+app.use(express.json());
 // Import routes
 const authRoutes = require('./routes/authRoutes');
 const adminRoutes = require('./routes/adminRoutes');
-
+const classRoutes = require('./routes/classRoutes');
+const testRoutes = require('./routes/testRoutes');
 // Connect to database
 connectDB();
 
 // Initialize express app
-const app = express();
+
 
 // Middleware
 app.use(cors({
   origin: process.env.FRONTEND_URL || '*',
   credentials: true
 }));
-app.use(express.json());
+
+
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan('dev'));
 
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
-
+app.use('/api/classes', classRoutes);
+app.use('/api/tests', testRoutes);
 // Health check
 app.get('/api/health', (req, res) => {
   res.status(200).json({
