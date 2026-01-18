@@ -19,11 +19,15 @@ const {
 } = require('../controllers/postController');
 const {
   uploadFile,
+  uploadMiddleware,
   getFiles,
   deleteFile,
   incrementDownload
 } = require('../controllers/fileController');
 const { protect, authorize } = require('../middleware/auth');
+
+// File upload route must be before router.use(protect) and any other middleware
+router.post('/:id/files', protect, uploadMiddleware, uploadFile);
 
 // All routes require authentication
 router.use(protect);
@@ -48,9 +52,8 @@ router.delete('/:id/posts/:postId', authorize('teacher'), deletePost);
 router.post('/:id/posts/:postId/comments', addComment);
 
 // File routes
-router.post('/:id/files', authorize('teacher'), uploadFile);
-router.get('/:id/files', getFiles);
-router.delete('/:id/files/:fileId', authorize('teacher'), deleteFile);
-router.put('/:id/files/:fileId/download', incrementDownload);
+router.get('/:id/files', protect, getFiles);
+router.delete('/:id/files/:fileId', protect, deleteFile);
+router.put('/:id/files/:fileId/download', protect, incrementDownload);
 
 module.exports = router;

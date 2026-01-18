@@ -2,6 +2,15 @@
 const Test = require('../models/Test');
 const Class = require('../models/Class');
 
+// Helper function to calculate grade
+const _calculateGrade = (percentage) => {
+  if (percentage >= 90) return 'A';
+  if (percentage >= 80) return 'B';
+  if (percentage >= 70) return 'C';
+  if (percentage >= 60) return 'D';
+  return 'F';
+};
+
 // @desc    Create a new test
 // @route   POST /api/tests
 // @access  Private/Teacher
@@ -65,12 +74,21 @@ exports.getTestsByClass = async (req, res) => {
       .populate('teacher', 'name email')
       .sort({ createdAt: -1 });
     
-    // Add submission count for each test
+    // Auto-close expired tests and add stats
     const testsWithStats = tests.map(test => {
+      test.updateStatusBasedOnDueDate();
       const testObj = test.toObject();
       testObj.submissionCount = test.submissions.length;
+      testObj.isExpired = new Date() > new Date(test.dueDate);
       return testObj;
     });
+    
+    // Save any status changes
+    await Promise.all(
+      tests
+        .filter(test => test.isModified('status'))
+        .map(test => test.save())
+    );
     
     res.status(200).json({
       success: true,
@@ -101,6 +119,12 @@ exports.getTestById = async (req, res) => {
         success: false,
         message: 'Test not found'
       });
+    }
+    
+    // Auto-update status based on due date
+    const statusChanged = test.updateStatusBasedOnDueDate();
+    if (statusChanged) {
+      await test.save();
     }
     
     // Check access
@@ -242,39 +266,56 @@ exports.submitTest = async (req, res) => {
       });
     }
     
-    // Check if test is active
-    if (test.status !== 'active') {
-      return res.status(400).json({
-        success: false,
-        message: 'Test is not active'
-      });
-    }
-    
-    // Check if past due date
-    if (new Date() > new Date(test.dueDate)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Test deadline has passed'
-      });
-    }
-    
     try {
-      await test.submitTest(req.user.id, answers);
+      // The submitTest method now handles all validation including:
+      // - Status check (must be 'active')
+      // - Due date check
+      // - Auto-closing if expired
+      // - Score calculation
+      const result = await test.submitTest(req.user.id, answers);
       
       res.status(200).json({
         success: true,
-        message: 'Test submitted successfully'
+        message: 'Test submitted successfully',
+        data: {
+          score: parseFloat(result.score.toFixed(2)),
+          rawScore: result.rawScore,
+          totalQuestions: result.totalQuestions,
+          percentage: parseFloat(result.score.toFixed(2)), // Return as number, not string
+          correctAnswers: result.rawScore, // Add for Flutter compatibility
+          grade: _calculateGrade(result.score) // Add grade calculation
+        }
       });
     } catch (error) {
+      // Handle specific error messages
       if (error.message === 'Test already submitted') {
         return res.status(400).json({
           success: false,
-          message: error.message
+          message: 'You have already submitted this test'
+        });
+      }
+      if (error.message === 'Test is closed') {
+        return res.status(400).json({
+          success: false,
+          message: 'This test is closed and no longer accepting submissions'
+        });
+      }
+      if (error.message === 'Test is not yet active') {
+        return res.status(400).json({
+          success: false,
+          message: 'This test is not yet active'
+        });
+      }
+      if (error.message === 'Test deadline has passed') {
+        return res.status(400).json({
+          success: false,
+          message: 'The deadline for this test has passed'
         });
       }
       throw error;
     }
   } catch (error) {
+    console.error('Submit test error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to submit test',
@@ -306,15 +347,50 @@ exports.getTestSubmissions = async (req, res) => {
       });
     }
     
+    // Format submissions with better readability
+    const formattedSubmissions = test.submissions.map(sub => ({
+      student: sub.student,
+      score: sub.score ? parseFloat(sub.score.toFixed(2)) : null,
+      rawScore: sub.rawScore,
+      totalQuestions: sub.totalQuestions,
+      percentage: sub.score ? `${sub.score.toFixed(2)}%` : 'N/A',
+      answers: sub.answers,
+      submittedAt: sub.submittedAt,
+      feedback: sub.feedback
+    }));
+    
     res.status(200).json({
       success: true,
       count: test.submissions.length,
-      data: test.submissions
+      data: formattedSubmissions
     });
   } catch (error) {
     res.status(500).json({
       success: false,
       message: 'Failed to fetch submissions',
+      error: error.message
+    });
+  }
+};
+
+// @desc    Close expired tests (can be called by cron job)
+// @route   POST /api/tests/close-expired
+// @access  Private/Admin (or cron job)
+exports.closeExpiredTests = async (req, res) => {
+  try {
+    const result = await Test.closeExpiredTests();
+    
+    res.status(200).json({
+      success: true,
+      message: 'Expired tests closed successfully',
+      data: {
+        modifiedCount: result.modifiedCount
+      }
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to close expired tests',
       error: error.message
     });
   }
