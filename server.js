@@ -16,6 +16,7 @@ const classRoutes = require('./routes/classRoutes');
 const testRoutes = require('./routes/testRoutes');
 const chatRoutes = require('./routes/chatRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const userRoutes = require('./routes/userRoutes');
 // Connect to database
 connectDB();
 
@@ -39,6 +40,7 @@ app.use('/api/classes', classRoutes);
 app.use('/api/tests', testRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/user', userRoutes);
 // Health check
 app.get('/api/health', (req, res) => {
   res.status(200).json({

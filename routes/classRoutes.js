@@ -24,6 +24,7 @@ const {
   deleteFile,
   incrementDownload
 } = require('../controllers/fileController');
+const {getLeaderboard} = require('../controllers/adminController');
 const { protect, authorize } = require('../middleware/auth');
 
 // File upload route must be before router.use(protect) and any other middleware
@@ -44,6 +45,9 @@ router.get('/:id', getClassById);
 router.put('/:id', authorize('teacher'), updateClass);
 router.delete('/:id', authorize('teacher'), deleteClass);
 router.delete('/:id/students/:studentId', authorize('teacher'), removeStudent);
+
+// Leaderboard route (accessible to authenticated students)
+router.get('/:id/leaderboard', authorize('student'), getLeaderboard);
 
 // Post routes
 router.post('/:id/posts', authorize('teacher'), createPost);

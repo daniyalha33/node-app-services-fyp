@@ -129,7 +129,14 @@ exports.uploadFile = async (req, res) => {
     });
   } catch (error) {
     console.error('Upload error:', error);
-    
+    try {
+      console.error('Error (JSON):', JSON.stringify(error));
+    } catch (jsonErr) {
+      console.error('Error could not be stringified:', jsonErr);
+    }
+    console.error('Error stack:', error && error.stack ? error.stack : 'No stack');
+    console.error('req.file:', JSON.stringify(req.file, null, 2));
+    console.error('req.body:', JSON.stringify(req.body, null, 2));
     // Try to delete the file from Cloudinary if it was uploaded
     if (req.file && req.file.filename) {
       try {
@@ -138,11 +145,10 @@ exports.uploadFile = async (req, res) => {
         console.error('Error deleting file from Cloudinary:', deleteError);
       }
     }
-    
     res.status(500).json({
       success: false,
       message: 'Failed to upload file',
-      error: error.message
+      error: error && error.message ? error.message : error
     });
   }
 };

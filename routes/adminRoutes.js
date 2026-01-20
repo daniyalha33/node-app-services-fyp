@@ -8,9 +8,19 @@ const {
   getAllUsers,
   deactivateUser,
   activateUser,
-  deleteUser
+  deleteUser,
+  getClassPerformance,
+  getTopicProgress,
+  getPerformanceTrend,
+  removeStudentFromClass 
 } = require('../controllers/adminController');
 const { protect, authorize } = require('../middleware/auth');
+const isAdmin = (req, res, next) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ message: 'Access denied. Admin only.' });
+  }
+  next();
+};
 
 // All routes are protected and admin only
 router.use(protect);
@@ -26,5 +36,9 @@ router.get('/users', getAllUsers);
 router.put('/deactivate-user/:id', deactivateUser);
 router.put('/activate-user/:id', activateUser);
 router.delete('/delete-user/:id', deleteUser);
+router.get('/class/:classId/performance', isAdmin, getClassPerformance);
+router.get('/class/:classId/topic-progress', isAdmin, getTopicProgress);
+router.get('/class/:classId/performance-trend', isAdmin, getPerformanceTrend);
+router.delete('/class/:classId/student/:studentId', isAdmin, removeStudentFromClass);
 
 module.exports = router;
