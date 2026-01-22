@@ -247,96 +247,7 @@ exports.deleteUser = async (req, res) => {
 };
 
 
-// Get overall class performance statistics
-exports.getClassPerformance = async (req, res) => {
-  try {
-    const { classId } = req.params;
 
-    // Get class with populated students
-    const classData = await Class.findById(classId)
-      .populate('students', 'name email')
-      .populate('teacher', 'name');
-
-    if (!classData) {
-      return res.status(404).json({ message: 'Class not found' });
-    }
-
-    // Get all tests for this class
-    const tests = await Test.find({ class: classId });
-
-    // Calculate student performance
-    const studentPerformance = await Promise.all(
-      classData.students.map(async (student) => {
-        const submissions = [];
-        
-        // Get all submissions for this student across all tests
-        tests.forEach(test => {
-          const submission = test.submissions.find(
-            sub => sub.student.toString() === student._id.toString()
-          );
-          if (submission) {
-            submissions.push({
-              testId: test._id,
-              testTitle: test.title,
-              score: submission.score,
-              submittedAt: submission.submittedAt
-            });
-          }
-        });
-
-        // Calculate metrics
-        const totalTests = submissions.length;
-        const avgScore = totalTests > 0 
-          ? submissions.reduce((sum, s) => sum + s.score, 0) / totalTests 
-          : 0;
-
-        // Calculate trend (compare last 3 vs previous 3 submissions)
-        let trend = 'stable';
-        let improvement = 0;
-        
-        if (submissions.length >= 6) {
-          const sorted = submissions.sort((a, b) => 
-            new Date(b.submittedAt) - new Date(a.submittedAt)
-          );
-          const recent = sorted.slice(0, 3).reduce((sum, s) => sum + s.score, 0) / 3;
-          const previous = sorted.slice(3, 6).reduce((sum, s) => sum + s.score, 0) / 3;
-          improvement = Math.round(recent - previous);
-          trend = improvement > 0 ? 'up' : improvement < 0 ? 'down' : 'stable';
-        }
-
-        return {
-          id: student._id,
-          name: student.name,
-          email: student.email,
-          avatar: student.name.split(' ').map(n => n[0]).join('').toUpperCase(),
-          avgScore: Math.round(avgScore),
-          totalTests,
-          trend,
-          improvement,
-          recentSubmissions: submissions.slice(-5)
-        };
-      })
-    );
-
-    // Sort by average score
-    studentPerformance.sort((a, b) => b.avgScore - a.avgScore);
-
-    res.json({
-      class: {
-        id: classData._id,
-        name: classData.name,
-        teacher: classData.teacher.name,
-        totalStudents: classData.students.length
-      },
-      students: studentPerformance,
-      topPerformers: studentPerformance.slice(0, 10)
-    });
-
-  } catch (error) {
-    console.error('Error fetching class performance:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-};
 
 // Get leaderboard for students
 exports.getLeaderboard = async (req, res) => {
@@ -401,29 +312,390 @@ exports.getLeaderboard = async (req, res) => {
     res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
+// controllers/adminController.js
 
-// Track learning progress per topic
+// Get dashboard overview statistics
+exports.getDashboardStats = async (req, res) => {
+  try {
+    // Total Students
+    const totalStudents = await User.countDocuments({ role: 'student' });
+    
+    // Active Teachers
+    const activeTeachers = await User.countDocuments({ 
+      role: 'teacher', 
+      isActive: true 
+    });
+    
+    // Total Assessments (Tests)
+    const totalAssessments = await Test.countDocuments();
+    
+    // Calculate Average Performance
+    const allTests = await Test.find();
+    let totalScores = 0;
+    let totalSubmissions = 0;
+    
+    allTests.forEach(test => {
+      test.submissions.forEach(sub => {
+        totalScores += sub.score;
+        totalSubmissions++;
+      });
+    });
+    
+    const avgPerformance = totalSubmissions > 0 
+      ? (totalScores / totalSubmissions).toFixed(1) 
+      : 0;
+    
+    // Calculate trends (compare with last month)
+    const oneMonthAgo = new Date();
+    oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
+    
+    const studentsLastMonth = await User.countDocuments({ 
+      role: 'student',
+      createdAt: { $lte: oneMonthAgo }
+    });
+    
+    const teachersLastMonth = await User.countDocuments({ 
+      role: 'teacher', 
+      isActive: true,
+      createdAt: { $lte: oneMonthAgo }
+    });
+    
+    const assessmentsLastMonth = await Test.countDocuments({
+      createdAt: { $lte: oneMonthAgo }
+    });
+    
+    // Calculate percentage changes
+    const studentChange = studentsLastMonth > 0 
+      ? (((totalStudents - studentsLastMonth) / studentsLastMonth) * 100).toFixed(0)
+      : 0;
+      
+    const teacherChange = teachersLastMonth > 0 
+      ? (((activeTeachers - teachersLastMonth) / teachersLastMonth) * 100).toFixed(0)
+      : 0;
+      
+    const assessmentChange = assessmentsLastMonth > 0 
+      ? (((totalAssessments - assessmentsLastMonth) / assessmentsLastMonth) * 100).toFixed(0)
+      : 0;
+    
+    // Calculate performance trend
+    const testsLastMonth = await Test.find({
+      createdAt: { $lte: oneMonthAgo }
+    });
+    
+    let lastMonthScores = 0;
+    let lastMonthSubmissions = 0;
+    
+    testsLastMonth.forEach(test => {
+      test.submissions.forEach(sub => {
+        lastMonthScores += sub.score;
+        lastMonthSubmissions++;
+      });
+    });
+    
+    const lastMonthAvg = lastMonthSubmissions > 0 
+      ? lastMonthScores / lastMonthSubmissions 
+      : avgPerformance;
+    
+    const performanceChange = lastMonthAvg > 0
+      ? (((avgPerformance - lastMonthAvg) / lastMonthAvg) * 100).toFixed(0)
+      : 0;
+
+    res.json({
+      success: true,
+      stats: {
+        totalStudents: {
+          value: totalStudents,
+          change: `${studentChange >= 0 ? '+' : ''}${studentChange}%`,
+          trend: studentChange >= 0 ? 'up' : 'down'
+        },
+        activeTeachers: {
+          value: activeTeachers,
+          change: `${teacherChange >= 0 ? '+' : ''}${teacherChange}%`,
+          trend: teacherChange >= 0 ? 'up' : 'down'
+        },
+        totalAssessments: {
+          value: totalAssessments,
+          change: `${assessmentChange >= 0 ? '+' : ''}${assessmentChange}%`,
+          trend: assessmentChange >= 0 ? 'up' : 'down'
+        },
+        avgPerformance: {
+          value: `${avgPerformance}%`,
+          change: `${performanceChange >= 0 ? '+' : ''}${performanceChange}%`,
+          trend: performanceChange >= 0 ? 'up' : 'down'
+        }
+      }
+    });
+    
+  } catch (error) {
+    console.error('Error fetching dashboard stats:', error);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error', 
+      error: error.message 
+    });
+  }
+};
+
+// Get performance trend data (last 6 months)
+exports.getPerformanceTrendData = async (req, res) => {
+  try {
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+    
+    const tests = await Test.find({
+      createdAt: { $gte: sixMonthsAgo }
+    }).sort({ createdAt: 1 });
+    
+    // Group by month
+    const monthlyData = {};
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    
+    // Initialize last 6 months
+    for (let i = 5; i >= 0; i--) {
+      const date = new Date();
+      date.setMonth(date.getMonth() - i);
+      const monthKey = `${monthNames[date.getMonth()]}`;
+      monthlyData[monthKey] = {
+        month: monthKey,
+        performance: 0,
+        students: 0,
+        totalScore: 0,
+        totalSubmissions: 0
+      };
+    }
+    
+    // Process test data
+    tests.forEach(test => {
+      const monthKey = monthNames[new Date(test.createdAt).getMonth()];
+      
+      if (monthlyData[monthKey]) {
+        test.submissions.forEach(sub => {
+          monthlyData[monthKey].totalScore += sub.score;
+          monthlyData[monthKey].totalSubmissions++;
+        });
+      }
+    });
+    
+    // Calculate averages and get student counts
+    const performanceData = await Promise.all(
+      Object.values(monthlyData).map(async (data) => {
+        const monthDate = new Date();
+        const monthIndex = monthNames.indexOf(data.month);
+        monthDate.setMonth(monthIndex);
+        monthDate.setDate(1);
+        
+        const studentsCount = await User.countDocuments({
+          role: 'student',
+          createdAt: { $lte: monthDate }
+        });
+        
+        return {
+          month: data.month,
+          performance: data.totalSubmissions > 0 
+            ? Math.round(data.totalScore / data.totalSubmissions) 
+            : 0,
+          students: studentsCount
+        };
+      })
+    );
+    
+    res.json({
+      success: true,
+      data: performanceData
+    });
+    
+  } catch (error) {
+    console.error('Error fetching performance trend:', error);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error', 
+      error: error.message 
+    });
+  }
+};
+
+// Get topic progress across all classes
+exports.getAllTopicsProgress = async (req, res) => {
+  try {
+    const tests = await Test.find();
+    
+    // Extract topics from test titles
+    // Assuming format like "CT Basics - Assessment 1" or "Liver Segmentation Test"
+    const topicMap = new Map();
+    
+    tests.forEach(test => {
+      // Extract topic (everything before '-' or first word)
+      let topic = test.title.split('-')[0].trim();
+      if (!topic) topic = test.title.split(' ').slice(0, 2).join(' ');
+      
+      if (!topicMap.has(topic)) {
+        topicMap.set(topic, {
+          topic,
+          totalScore: 0,
+          totalSubmissions: 0,
+          totalTests: 0
+        });
+      }
+      
+      const topicData = topicMap.get(topic);
+      topicData.totalTests++;
+      
+      test.submissions.forEach(sub => {
+        topicData.totalScore += sub.score;
+        topicData.totalSubmissions++;
+      });
+    });
+    
+    // Calculate progress percentages
+    const topicProgress = Array.from(topicMap.values())
+      .map(topic => ({
+        topic: topic.topic,
+        progress: topic.totalSubmissions > 0 
+          ? Math.round(topic.totalScore / topic.totalSubmissions) 
+          : 0
+      }))
+      .sort((a, b) => b.progress - a.progress)
+      .slice(0, 5); // Top 5 topics
+    
+    res.json({
+      success: true,
+      data: topicProgress
+    });
+    
+  } catch (error) {
+    console.error('Error fetching topic progress:', error);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error', 
+      error: error.message 
+    });
+  }
+};
+
+// Improved getClassPerformance
+exports.getClassPerformance = async (req, res) => {
+  try {
+    const { classId } = req.params;
+
+    const classData = await Class.findById(classId)
+      .populate('students', 'name email')
+      .populate('teacher', 'name');
+
+    if (!classData) {
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Class not found' 
+      });
+    }
+
+    const tests = await Test.find({ class: classId });
+
+    const studentPerformance = await Promise.all(
+      classData.students.map(async (student) => {
+        const submissions = [];
+        
+        tests.forEach(test => {
+          const submission = test.submissions.find(
+            sub => sub.student.toString() === student._id.toString()
+          );
+          if (submission) {
+            submissions.push({
+              testId: test._id,
+              testTitle: test.title,
+              score: submission.score,
+              submittedAt: submission.submittedAt
+            });
+          }
+        });
+
+        const totalTests = submissions.length;
+        const avgScore = totalTests > 0 
+          ? Math.round(submissions.reduce((sum, s) => sum + s.score, 0) / totalTests)
+          : 0;
+
+        // Calculate trend
+        let trend = 'stable';
+        let improvement = 0;
+        
+        if (submissions.length >= 6) {
+          const sorted = [...submissions].sort((a, b) => 
+            new Date(b.submittedAt) - new Date(a.submittedAt)
+          );
+          const recent = sorted.slice(0, 3).reduce((sum, s) => sum + s.score, 0) / 3;
+          const previous = sorted.slice(3, 6).reduce((sum, s) => sum + s.score, 0) / 3;
+          improvement = Math.round(recent - previous);
+          trend = improvement > 0 ? 'up' : improvement < 0 ? 'down' : 'stable';
+        } else if (submissions.length >= 2) {
+          const sorted = [...submissions].sort((a, b) => 
+            new Date(b.submittedAt) - new Date(a.submittedAt)
+          );
+          improvement = Math.round(sorted[0].score - sorted[1].score);
+          trend = improvement > 0 ? 'up' : improvement < 0 ? 'down' : 'stable';
+        }
+
+        // Generate avatar
+        const nameParts = student.name.split(' ');
+        const avatar = nameParts.length > 1 
+          ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
+          : student.name.substring(0, 2).toUpperCase();
+
+        return {
+          id: student._id,
+          name: student.name,
+          email: student.email,
+          avatar,
+          avgScore,
+          totalTests,
+          trend,
+          improvement,
+          recentSubmissions: submissions.slice(-5)
+        };
+      })
+    );
+
+    studentPerformance.sort((a, b) => b.avgScore - a.avgScore);
+
+    res.json({
+      success: true,
+      class: {
+        id: classData._id,
+        name: classData.name,
+        teacher: classData.teacher?.name || 'Unassigned',
+        totalStudents: classData.students.length
+      },
+      students: studentPerformance,
+      topPerformers: studentPerformance.slice(0, 10)
+    });
+
+  } catch (error) {
+    console.error('Error fetching class performance:', error);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error', 
+      error: error.message 
+    });
+  }
+};
+
+// Improved getTopicProgress for specific class
 exports.getTopicProgress = async (req, res) => {
   try {
     const { classId } = req.params;
 
     const tests = await Test.find({ class: classId });
     
-    // Group tests by topic (assuming test.title contains topic info)
-    // You might want to add a 'topic' field to your Test schema
     const topicMap = new Map();
 
     tests.forEach(test => {
-      // Extract topic from title or use a dedicated field
-      const topic = test.title.split(' ')[0]; // Simple extraction
+      let topic = test.title.split('-')[0].trim();
+      if (!topic) topic = test.title.split(' ').slice(0, 2).join(' ');
       
       if (!topicMap.has(topic)) {
         topicMap.set(topic, {
           topic,
           totalTests: 0,
           totalSubmissions: 0,
-          totalScore: 0,
-          avgScore: 0
+          totalScore: 0
         });
       }
 
@@ -436,81 +708,167 @@ exports.getTopicProgress = async (req, res) => {
       });
     });
 
-    // Calculate averages
     const topicProgress = Array.from(topicMap.values()).map(topic => ({
-      ...topic,
+      topic: topic.topic,
       avgScore: topic.totalSubmissions > 0 
         ? Math.round(topic.totalScore / topic.totalSubmissions) 
         : 0,
-      completionRate: Math.round((topic.totalSubmissions / (topic.totalTests * tests.length)) * 100)
+      totalTests: topic.totalTests,
+      completionRate: topic.totalSubmissions > 0
+        ? Math.round((topic.totalSubmissions / (topic.totalTests * 100)) * 100)
+        : 0
     }));
 
-    res.json({ topics: topicProgress });
+    res.json({ 
+      success: true, 
+      topics: topicProgress 
+    });
 
   } catch (error) {
     console.error('Error fetching topic progress:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error', 
+      error: error.message 
+    });
   }
 };
 
-// View performance trend over time
+// Improved getPerformanceTrend for specific class
 exports.getPerformanceTrend = async (req, res) => {
   try {
     const { classId } = req.params;
-    const { period = '6months' } = req.query; // 6months, 1year, etc.
 
     const tests = await Test.find({ class: classId })
       .sort({ createdAt: 1 });
 
     const classData = await Class.findById(classId);
 
-    // Group submissions by month
+    if (!classData) {
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Class not found' 
+      });
+    }
+
     const monthlyData = new Map();
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     tests.forEach(test => {
       test.submissions.forEach(sub => {
-        const month = new Date(sub.submittedAt).toLocaleString('default', { 
-          month: 'short',
-          year: 'numeric'
-        });
+        const date = new Date(sub.submittedAt);
+        const monthKey = monthNames[date.getMonth()];
 
-        if (!monthlyData.has(month)) {
-          monthlyData.set(month, {
-            month,
+        if (!monthlyData.has(monthKey)) {
+          monthlyData.set(monthKey, {
+            month: monthKey,
             totalScore: 0,
             totalSubmissions: 0,
-            avgScore: 0,
             studentCount: classData.students.length
           });
         }
 
-        const data = monthlyData.get(month);
+        const data = monthlyData.get(monthKey);
         data.totalScore += sub.score;
         data.totalSubmissions++;
       });
     });
 
-    // Calculate averages
     const trend = Array.from(monthlyData.values()).map(data => ({
-      ...data,
+      month: data.month,
       performance: data.totalSubmissions > 0 
         ? Math.round(data.totalScore / data.totalSubmissions) 
-        : 0
+        : 0,
+      students: data.studentCount
     }));
 
+    const avgClassPerformance = trend.length > 0 
+      ? Math.round(trend.reduce((sum, t) => sum + t.performance, 0) / trend.length)
+      : 0;
+
     res.json({ 
+      success: true,
       trend,
       summary: {
         totalTests: tests.length,
-        avgClassPerformance: trend.length > 0 
-          ? Math.round(trend.reduce((sum, t) => sum + t.performance, 0) / trend.length)
-          : 0
+        avgClassPerformance
       }
     });
 
   } catch (error) {
     console.error('Error fetching performance trend:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error', 
+      error: error.message 
+    });
+  }
+};
+// get all students with their classes and average scores
+exports.getAllStudents = async (req, res) => {
+  try {
+    // Get all students with their enrolled classes
+    const students = await User.find({ role: 'student' })
+      .select('name email')
+      .lean();
+
+    // For each student, find their classes
+    const studentsWithClasses = await Promise.all(
+      students.map(async (student) => {
+        const classes = await Class.find({ students: student._id })
+          .select('name')
+          .lean();
+
+        // Get average score for each class using Test model
+        const classesWithScores = await Promise.all(
+          classes.map(async (cls) => {
+            // Find all tests for this class where this student has a submission
+            const tests = await Test.find({ class: cls._id, 'submissions.student': student._id });
+            let totalScore = 0;
+            let submissionCount = 0;
+            tests.forEach(test => {
+              const submission = test.submissions.find(sub => sub.student.toString() === student._id.toString());
+              if (submission) {
+                totalScore += submission.score || 0;
+                submissionCount++;
+              }
+            });
+            const avgScore = submissionCount > 0 ? Math.round(totalScore / submissionCount) : 0;
+            return {
+              id: cls._id.toString(),
+              name: cls.name,
+              avgScore
+            };
+          })
+        );
+
+        // Generate avatar initials
+        const nameParts = student.name.split(' ');
+        const avatar = nameParts.length > 1 
+          ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
+          : student.name.substring(0, 2).toUpperCase();
+
+        return {
+          id: student._id.toString(),
+          name: student.name,
+          email: student.email,
+          avatar,
+          classes: classesWithScores
+        };
+      })
+    );
+
+    res.status(200).json({
+      success: true,
+      students: studentsWithClasses
+    });
+  } catch (error) {
+    console.error('Error fetching students:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch students',
+      error: error.message
+    });
   }
 };
 
@@ -518,31 +876,48 @@ exports.getPerformanceTrend = async (req, res) => {
 exports.removeStudentFromClass = async (req, res) => {
   try {
     const { classId, studentId } = req.params;
-
-    // Remove student from class
-    const classData = await Class.findByIdAndUpdate(
-      classId,
-      { $pull: { students: studentId } },
-      { new: true }
-    );
-
+    
+    // Find the class
+    const classData = await Class.findById(classId);
+    
     if (!classData) {
-      return res.status(404).json({ message: 'Class not found' });
+      return res.status(404).json({
+        success: false,
+        message: 'Class not found'
+      });
     }
-
-    // Remove student submissions from all tests in this class
-    await Test.updateMany(
-      { class: classId },
-      { $pull: { submissions: { student: studentId } } }
+    
+    // Check if student is in the class
+    const studentIndex = classData.students.findIndex(
+      student => student.toString() === studentId
     );
-
-    res.json({ 
-      message: 'Student removed successfully',
-      class: classData 
+    
+    if (studentIndex === -1) {
+      return res.status(404).json({
+        success: false,
+        message: 'Student not found in this class'
+      });
+    }
+    
+    // Remove student from class
+    classData.students.splice(studentIndex, 1);
+    await classData.save();
+    
+    res.status(200).json({
+      success: true,
+      message: 'Student removed from class successfully',
+      data: {
+        classId: classData._id,
+        className: classData.name,
+        studentId: studentId
+      }
     });
-
   } catch (error) {
-    console.error('Error removing student:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
+    console.error('Error removing student from class:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to remove student from class',
+      error: error.message
+    });
   }
 };

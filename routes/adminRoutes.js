@@ -12,7 +12,9 @@ const {
   getClassPerformance,
   getTopicProgress,
   getPerformanceTrend,
-  removeStudentFromClass 
+  removeStudentFromClass,getAllStudents,getDashboardStats,
+  getPerformanceTrendData,
+  getAllTopicsProgress
 } = require('../controllers/adminController');
 const { protect, authorize } = require('../middleware/auth');
 const isAdmin = (req, res, next) => {
@@ -26,6 +28,11 @@ const isAdmin = (req, res, next) => {
 router.use(protect);
 router.use(authorize('admin'));
 
+// Dashboard Overview
+router.get('/dashboard/stats', isAdmin, getDashboardStats);
+router.get('/dashboard/performance-trend', isAdmin, getPerformanceTrendData);
+router.get('/dashboard/topic-progress', isAdmin, getAllTopicsProgress);
+
 // Teacher management
 router.get('/pending-teachers', getPendingTeachers);
 router.put('/approve-teacher/:id', approveTeacher);
@@ -36,6 +43,7 @@ router.get('/users', getAllUsers);
 router.put('/deactivate-user/:id', deactivateUser);
 router.put('/activate-user/:id', activateUser);
 router.delete('/delete-user/:id', deleteUser);
+router.get('/students', isAdmin, getAllStudents);
 router.get('/class/:classId/performance', isAdmin, getClassPerformance);
 router.get('/class/:classId/topic-progress', isAdmin, getTopicProgress);
 router.get('/class/:classId/performance-trend', isAdmin, getPerformanceTrend);
