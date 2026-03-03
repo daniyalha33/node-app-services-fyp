@@ -18,6 +18,8 @@ const chatRoutes = require('./routes/chatRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const userRoutes = require('./routes/userRoutes');
 const aiAnalyticsRoutes = require('./routes/aiAnalyticsRoutes');
+const liveClassRoutes = require('./routes/liveClassRoutes');
+
 // Connect to database
 connectDB();
 
@@ -43,6 +45,7 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/ai-analytics', aiAnalyticsRoutes);
+app.use('/api/live', liveClassRoutes);
 // Health check
 app.get('/api/health', (req, res) => {
   res.status(200).json({
@@ -113,7 +116,15 @@ io.on('connection', (socket) => {
   socket.on('leaveRoom', (roomId) => {
     socket.leave(roomId);
   });
+socket.on('class:join', (classId) => {
+  socket.join(`class_${classId}`);
+  console.log(`Socket ${socket.id} joined class_${classId}`);
+});
 
+socket.on('class:leave', (classId) => {
+  socket.leave(`class_${classId}`);
+  console.log(`Socket ${socket.id} left class_${classId}`);
+});
   // Real-time chat message
   socket.on('chatMessage', (data) => {
     // data: { roomId, message, senderId, ... }
