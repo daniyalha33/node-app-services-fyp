@@ -19,6 +19,8 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const userRoutes = require('./routes/userRoutes');
 const aiAnalyticsRoutes = require('./routes/aiAnalyticsRoutes');
 const liveClassRoutes = require('./routes/liveClassRoutes');
+const segmentationTestRoutes = require('./routes/segmentationTestRoutes');
+const fileRoutes = require('./routes/fileRoutes');
 
 // Connect to database
 connectDB();
@@ -46,6 +48,8 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/ai-analytics', aiAnalyticsRoutes);
 app.use('/api/live', liveClassRoutes);
+app.use('/api/segmentation-tests', segmentationTestRoutes);
+app.use('/api/files', fileRoutes);
 // Health check
 app.get('/api/health', (req, res) => {
   res.status(200).json({
