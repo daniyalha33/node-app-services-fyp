@@ -15,6 +15,10 @@ const postSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   },
+  likes: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
   comments: [{
     author: {
       type: mongoose.Schema.Types.ObjectId,

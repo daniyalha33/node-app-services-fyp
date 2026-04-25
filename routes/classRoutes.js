@@ -15,7 +15,8 @@ const {
   createPost,
   getPosts,
   deletePost,
-  addComment
+  addComment,
+  toggleLikePost
 } = require('../controllers/postController');
 const {
   uploadFile,
@@ -54,6 +55,8 @@ router.post('/:id/posts', authorize('teacher'), createPost);
 router.get('/:id/posts', getPosts);
 router.delete('/:id/posts/:postId', authorize('teacher'), deletePost);
 router.post('/:id/posts/:postId/comments', addComment);
+// Like / Unlike post
+router.post('/:id/posts/:postId/like', protect, (req, res, next) => req.user && next(), toggleLikePost);
 
 // File routes
 router.get('/:id/files', protect, getFiles);

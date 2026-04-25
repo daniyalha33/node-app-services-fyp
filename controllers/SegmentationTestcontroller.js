@@ -56,6 +56,28 @@ exports.createSegmentationTest = async (req, res) => {
       });
     }
 
+    // Fix 8c: validate each case before saving
+    for (const [i, c] of (segmentationCases || []).entries()) {
+      if (!Number.isInteger(c.sliceNum) || c.sliceNum < 0) {
+        return res.status(400).json({
+          success: false,
+          message: `Case ${i + 1}: sliceNum must be a non-negative integer`
+        });
+      }
+      if (![0, 1, 2].includes(c.axis)) {
+        return res.status(400).json({
+          success: false,
+          message: `Case ${i + 1}: axis must be 0, 1, or 2`
+        });
+      }
+      if (!c.niftiFileUrl || !c.labelFileUrl) {
+        return res.status(400).json({
+          success: false,
+          message: `Case ${i + 1}: both niftiFileUrl and labelFileUrl are required`
+        });
+      }
+    }
+
     const test = await SegmentationTest.create({
       title,
       instructions,
@@ -212,11 +234,8 @@ exports.getSubmissions = async (req, res) => {
  */
 exports.getTestsByClass = async (req, res) => {
   try {
-    console.log('getTestsByClass called with classId:', req.params.classId);
-
-    const tests = await SegmentationTest.find({ class: req.params.classId })
+    console.log('getTestsByClass called with classId:', req.params.classId);    const tests = await SegmentationTest.find({ class: req.params.classId })
       .populate('teacher', 'name email')
-      .select('-submissions') // don't leak other students' data in list view
       .sort({ createdAt: -1 });
 
     console.log('Found tests count:', Array.isArray(tests) ? tests.length : 0);
@@ -306,9 +325,95 @@ exports.getTestById = async (req, res) => {
   }
 };
 
-// ─────────────────────────────────────────────────────────────────────────────
-// STUDENT ROUTES
-// ─────────────────────────────────────────────────────────────────────────────
+// New helper: Get NIfTI volume info (axis size etc.)
+exports.getNiftiInfo = async (req, res) => {
+  try {
+    const { nifti_url, axis = '2' } = req.query;
+
+    if (!nifti_url) {
+      return res.status(400).json({ success: false, message: 'nifti_url is required' });
+    }
+
+    const fastapiRes = await fetch(
+      `${FASTAPI_URL}/nifti-info?nifti_url=${encodeURIComponent(nifti_url)}&axis=${encodeURIComponent(axis)}`
+    );
+
+    if (!fastapiRes.ok) {
+      const errText = await fastapiRes.text();
+      return res.status(502).json({ success: false, message: 'Failed to read NIfTI info', detail: errText });
+    }
+
+    const info = await fastapiRes.json();
+    res.status(200).json({ success: true, shape: info.shape, axisSize: info.axisSize });
+  } catch (error) {
+    console.error('getNiftiInfo error:', error);
+    res.status(500).json({ success: false, message: 'Failed to fetch NIfTI info', error: error.message });
+  }
+};
+
+// New helper: Preview a CT slice PNG for a given NIfTI URL (teacher setup)
+exports.previewSlice = async (req, res) => {
+  try {
+    const { nifti_url, slice_num, axis = '2' } = req.query;
+
+    if (!nifti_url || slice_num === undefined) {
+      return res.status(400).json({ success: false, message: 'nifti_url and slice_num are required' });
+    }
+
+    const fastapiRes = await fetch(
+      `${FASTAPI_URL}/slice-from-url?nifti_url=${encodeURIComponent(nifti_url)}&slice_num=${encodeURIComponent(slice_num)}&axis=${encodeURIComponent(axis)}`
+    );
+
+    if (!fastapiRes.ok) {
+      const errText = await fastapiRes.text();
+      return res.status(502).json({ success: false, message: 'Failed to load preview slice', detail: errText });
+    }
+
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'no-store');
+    fastapiRes.body.pipe(res);
+  } catch (error) {
+    console.error('previewSlice error:', error);
+    res.status(500).json({ success: false, message: 'Failed to fetch preview slice', error: error.message });
+  }
+};
+
+/**
+ * @desc    Validate a slice exists in label file
+ * @route   GET /api/segmentation-tests/validate-slice
+ * @access  Teacher
+ *
+ * Query params:
+ *   - label_url: URL to label NIfTI file
+ *   - slice_num: slice index to validate
+ *   - axis: axis (0, 1, 2; default 2)
+ *
+ * Returns validation result from FastAPI
+ */
+exports.validateSlice = async (req, res) => {
+  try {
+    const { label_url, slice_num, axis = '2' } = req.query;
+
+    if (!label_url || slice_num === undefined) {
+      return res.status(400).json({ success: false, message: 'label_url and slice_num are required' });
+    }
+
+    const fastapiRes = await fetch(
+      `${FASTAPI_URL}/validate-slice?label_url=${encodeURIComponent(label_url)}&slice_num=${encodeURIComponent(slice_num)}&axis=${encodeURIComponent(axis)}`
+    );
+
+    if (!fastapiRes.ok) {
+      const errText = await fastapiRes.text();
+      return res.status(502).json({ success: false, message: 'Validation failed', detail: errText });
+    }
+
+    const data = await fastapiRes.json();
+    res.status(200).json({ success: true, ...data });
+  } catch (error) {
+    console.error('validateSlice error:', error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
 
 /**
  * @desc    Submit a mask for one case inside a segmentation test.
@@ -344,74 +449,60 @@ exports.submitCase = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Case not found' });
     }
 
+    // Validate sliceNum
+    if (segCase.sliceNum == null || !Number.isInteger(segCase.sliceNum) || segCase.sliceNum < 0) {
+      return res.status(400).json({ success: false, message: 'Invalid slice number in case config' });
+    }
+
     // Mask file must be attached via multer (configure in route)
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'Mask file is required' });
-    }
-
-    // ── Forward to FastAPI for scoring ──────────────────────────────────────
+    }    // Build form-data for FastAPI
     const form = new FormData();
     form.append('student_mask', req.file.buffer, {
-      filename:    'mask.png',
+      filename: 'mask.png',
       contentType: 'image/png'
     });
-    form.append('nifti_url',  segCase.niftiFileUrl);
-    form.append('label_url',  segCase.labelFileUrl);
-    form.append('slice_num',  segCase.sliceNum.toString());
-    form.append('axis',       (segCase.axis ?? 2).toString());
+    form.append('nifti_url', segCase.niftiFileUrl);
+    form.append('label_url', segCase.labelFileUrl);
+    form.append('slice_num', segCase.sliceNum.toString());
+    form.append('axis', (segCase.axis ?? 2).toString());
 
     const fastapiRes = await fetch(`${FASTAPI_URL}/score-from-urls`, {
       method: 'POST',
-      body:   form,
+      body: form,
       headers: form.getHeaders()
     });
 
     if (!fastapiRes.ok) {
       const errText = await fastapiRes.text();
       console.error('FastAPI error:', errText);
-      return res.status(502).json({
-        success: false,
-        message: 'Scoring service error',
-        detail: errText
-      });
+      return res.status(502).json({ success: false, message: 'Scoring service error', detail: errText });
     }
 
-    const scoring = await fastapiRes.json();
-
-    // Build the caseResult object to store
+    const scoring = await fastapiRes.json();    // Build the caseResult object to store
     const caseResult = {
       caseId:            segCase._id,
-      diceScore:         scoring.scores.dice,
-      iouScore:          scoring.scores.iou,
-      precision:         scoring.scores.precision,
-      recall:            scoring.scores.recall,
-      truePositives:     scoring.statistics.true_positives,
-      falsePositives:    scoring.statistics.false_positives,
-      falseNegatives:    scoring.statistics.false_negatives,
-      groundTruthPixels: scoring.statistics.ground_truth_pixels,
-      annotatedPixels:   scoring.statistics.annotated_pixels,
-      grade:             scoring.grade,
-      feedback:          scoring.feedback,
+      diceScore:         scoring.scores?.dice ?? null,
+      iouScore:          scoring.scores?.iou ?? null,
+      precision:         scoring.scores?.precision ?? null,
+      recall:            scoring.scores?.recall ?? null,
+      truePositives:     scoring.statistics?.true_positives ?? null,
+      falsePositives:    scoring.statistics?.false_positives ?? null,
+      falseNegatives:    scoring.statistics?.false_negatives ?? null,
+      groundTruthPixels: scoring.statistics?.ground_truth_pixels ?? null,
+      annotatedPixels:   scoring.statistics?.annotated_pixels ?? null,
+      grade:             scoring.grade ?? null,
+      feedback:          scoring.feedback ?? [],
+      organBreakdown:    scoring.organBreakdown ?? [],
       attempted:         true,
-      // If you're storing masks in S3/GridFS, upload here and save the URL
-      submittedMaskUrl: null
+      submittedMaskUrl:  null
     };
 
-    res.status(200).json({
-      success: true,
-      message: 'Case scored successfully',
-      data: {
-        caseIndex: caseIdx,
-        caseResult
-      }
-    });
+    res.status(200).json({ success: true, message: 'Case scored successfully', data: { caseIndex: caseIdx, caseResult } });
   } catch (error) {
     console.error('Submit case error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to submit case',
-      error: error.message
-    });
+    res.status(500).json({ success: false, message: 'Failed to submit case', error: error.message });
   }
 };
 
@@ -421,14 +512,6 @@ exports.submitCase = async (req, res) => {
  *
  * @route   POST /api/segmentation-tests/:id/finalise
  * @access  Student
- *
- * Body (JSON):
- * {
- *   caseResults: [ { caseId, diceScore, iouScore, precision, recall,
- *                    truePositives, falsePositives, falseNegatives,
- *                    groundTruthPixels, annotatedPixels,
- *                    grade, feedback, attempted } ]
- * }
  */
 exports.finaliseTest = async (req, res) => {
   try {
@@ -444,11 +527,7 @@ exports.finaliseTest = async (req, res) => {
 
     try {
       const result = await test.saveSubmission(req.user.id, caseResults);
-      res.status(200).json({
-        success: true,
-        message: 'Test submitted successfully',
-        data: result
-      });
+      res.status(200).json({ success: true, message: 'Test submitted successfully', data: result });
     } catch (err) {
       const clientErrors = ['Test already submitted', 'Test deadline has passed'];
       if (clientErrors.includes(err.message)) {
@@ -458,11 +537,7 @@ exports.finaliseTest = async (req, res) => {
     }
   } catch (error) {
     console.error('Finalise test error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to finalise test',
-      error: error.message
-    });
+    res.status(500).json({ success: false, message: 'Failed to finalise test', error: error.message });
   }
 };
 

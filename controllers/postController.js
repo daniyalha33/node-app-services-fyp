@@ -53,13 +53,23 @@ exports.getPosts = async (req, res) => {
   try {
     const classData = await Class.findById(req.params.id)
       .populate('posts.author', 'name email profileImage')
-      .populate('posts.comments.author', 'name email profileImage');
+      .populate('posts.comments.author', 'name email profileImage')
+      .populate('posts.likes', 'name email profileImage');
     
     if (!classData) {
       return res.status(404).json({
         success: false,
         message: 'Class not found'
       });
+    }
+    if (classData.posts.length > 0) {
+      const firstPost = classData.posts[0];
+      console.log('=== DEBUG getPosts ===');
+      console.log('First post id:', firstPost._id);
+      console.log('Comments count:', firstPost.comments.length);
+      if (firstPost.comments.length > 0) {
+        console.log('First comment raw:', JSON.stringify(firstPost.comments[0].toObject ? firstPost.comments[0].toObject() : firstPost.comments[0], null, 2));
+      }
     }
     
     res.status(200).json({
@@ -160,5 +170,47 @@ exports.addComment = async (req, res) => {
       message: 'Failed to add comment',
       error: error.message
     });
+  }
+};
+
+// @desc    Like or unlike a post
+// @route   POST /api/classes/:id/posts/:postId/like
+// @access  Private
+exports.toggleLikePost = async (req, res) => {
+  try {
+    const classData = await Class.findById(req.params.id);
+
+    if (!classData) {
+      return res.status(404).json({ success: false, message: 'Class not found' });
+    }
+
+    const post = classData.posts.id(req.params.postId);
+    if (!post) {
+      return res.status(404).json({ success: false, message: 'Post not found' });
+    }
+
+    // Check if user is teacher or student in class
+    const userId = req.user.id;
+    const isTeacher = classData.teacher.toString() === userId;
+    const isStudent = classData.students.some(s => s.toString() === userId);
+    if (!isTeacher && !isStudent) {
+      return res.status(403).json({ success: false, message: 'Only class members can like posts' });
+    }
+
+    const idx = post.likes ? post.likes.findIndex(u => u.toString() === userId) : -1;
+    if (idx === -1) {
+      // like
+      post.likes = post.likes || [];
+      post.likes.push(userId);
+    } else {
+      // unlike
+      post.likes.splice(idx, 1);
+    }    await classData.save();
+    await classData.populate('posts.author posts.comments.author posts.likes', 'name email profileImage');
+
+    res.status(200).json({ success: true, liked: idx === -1, likeCount: post.likes.length, data: post });
+  } catch (error) {
+    console.error('toggleLikePost error:', error);
+    res.status(500).json({ success: false, message: 'Failed to toggle like', error: error.message });
   }
 };

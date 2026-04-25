@@ -2,6 +2,37 @@
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const nodemailer = require('nodemailer');
+
+// Helper to send reset email using SMTP (configured via env)
+async function sendResetEmail(to, resetUrl) {
+  // If SMTP not configured, skip sending and log
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    console.warn('SMTP not configured (SMTP_HOST/SMTP_USER/SMTP_PASS). Skipping email send.');
+    return false;
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: parseInt(process.env.SMTP_PORT || '587', 10),
+    secure: process.env.SMTP_SECURE === 'true', // true for 465
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS
+    }
+  });
+
+  const mailOptions = {
+    from: process.env.EMAIL_FROM || process.env.SMTP_USER,
+    to,
+    subject: 'ImagingInsight – Password reset',
+    text: `You requested a password reset. Open the link to reset your password:\n\n${resetUrl}\n\nIf you did not request this, ignore this message.`,
+    html: `<p>You requested a password reset. Click the link below to reset your password:</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you did not request this, ignore this message.</p>`
+  };
+
+  await transporter.sendMail(mailOptions);
+  return true;
+}
 
 // Generate JWT Token
 const generateToken = (id) => {
@@ -196,22 +227,35 @@ exports.forgotPassword = async (req, res) => {
       });
     }
 
-    // Generate reset token
     const resetToken = user.generateResetToken();
     await user.save({ validateBeforeSave: false });
 
-    // Create reset URL (you'll need to implement email sending)
-    const resetUrl = `${process.env.FRONTEND_URL}/reset-password/${resetToken}`;
+    // ✅ Different URL based on role
+    const resetUrl = user.role === 'student'
+      ? `imaginginsight://reset-password/${resetToken}`      // Flutter deep link
+      : `${process.env.FRONTEND_URL}/reset-password/${resetToken}`;  // Web frontend
 
-    // TODO: Send email with resetUrl
+    let emailSent = false;
+    try {
+      emailSent = await sendResetEmail(email, resetUrl);
+    } catch (emailErr) {
+      console.error('Failed to send reset email:', emailErr);
+    }
+
     console.log('Password reset URL:', resetUrl);
 
-    res.status(200).json({
+    const responsePayload = {
       success: true,
-      message: 'Password reset link sent to your email',
-      // Remove this in production - only for development
-      resetToken: process.env.NODE_ENV === 'development' ? resetToken : undefined
-    });
+      message: emailSent
+        ? 'Password reset link sent to your email'
+        : 'Password reset link generated (email not sent)'
+    };
+
+    if (process.env.NODE_ENV === 'development') {
+      responsePayload.resetToken = resetToken;
+    }
+
+    res.status(200).json(responsePayload);
 
   } catch (error) {
     console.error('Forgot password error:', error);
