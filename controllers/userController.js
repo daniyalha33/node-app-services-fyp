@@ -2,6 +2,7 @@
 const User = require('../models/User');
 const Class = require('../models/Class');
 const Test = require('../models/Test');
+const SegmentationTest = require('../models/SegmentationTest');
 const Status = require('../models/Status');
 
 // Get user profile with stats
@@ -42,24 +43,62 @@ exports.getUserProfile = async (req, res) => {
     const tests = await Test.find({ class: { $in: classIds } });
     console.log('Tests found:', tests);
 
-    // Calculate stats
-    let totalPoints = 0;
-    let assessmentsCompleted = 0;
-    let totalScoreSum = 0;
+    // Get all segmentation tests for user's classes
+    const segmentationTests = await SegmentationTest.find({ class: { $in: classIds } });
+    console.log('Segmentation tests found:', segmentationTests.length);
+
+    // Calculate test stats
+    let testTotalPoints = 0;
+    let testAssessmentsCompleted = 0;
+    let testTotalScoreSum = 0;
 
     tests.forEach(test => {
       const submission = test.submissions.find(
         sub => sub.student.toString() === userId
       );
       if (submission) {
-        totalPoints += submission.score;
-        assessmentsCompleted++;
-        totalScoreSum += submission.score;
+        testTotalPoints += submission.score;
+        testAssessmentsCompleted++;
+        testTotalScoreSum += submission.score;
       }
     });
 
-    const averageScore = assessmentsCompleted > 0 
-      ? Math.round(totalScoreSum / assessmentsCompleted) 
+    const testAverageScore = testAssessmentsCompleted > 0 
+      ? Math.round(testTotalScoreSum / testAssessmentsCompleted) 
+      : 0;    // Calculate segmentation test stats
+    let segmentationTotalPoints = 0;
+    let segmentationTestsCompleted = 0;
+    let segmentationTotalAccuracy = 0;
+
+    segmentationTests.forEach(segTest => {
+      const submission = segTest.submissions.find(
+        sub => sub.student.toString() === userId
+      );
+      if (submission) {
+        // Calculate accuracy from caseResults using diceScore
+        let accuracy = 0;
+        if (submission.caseResults && submission.caseResults.length > 0) {
+          const attemptedCases = submission.caseResults.filter(cr => cr.attempted);
+          if (attemptedCases.length > 0) {
+            const avgDice = attemptedCases.reduce((sum, result) => sum + (result.diceScore || 0), 0) / attemptedCases.length;
+            accuracy = Math.round(avgDice);
+          }
+        }
+        segmentationTotalPoints += accuracy;
+        segmentationTestsCompleted++;
+        segmentationTotalAccuracy += accuracy;
+      }
+    });
+
+    const segmentationAverageAccuracy = segmentationTestsCompleted > 0 
+      ? Math.round(segmentationTotalAccuracy / segmentationTestsCompleted) 
+      : 0;
+
+    // Combined stats
+    const totalPoints = testTotalPoints + segmentationTotalPoints;
+    const totalAssessmentsCompleted = testAssessmentsCompleted + segmentationTestsCompleted;
+    const averageScore = totalAssessmentsCompleted > 0 
+      ? Math.round((testTotalScoreSum + segmentationTotalAccuracy) / totalAssessmentsCompleted)
       : 0;
 
     res.json({
@@ -72,17 +111,31 @@ exports.getUserProfile = async (req, res) => {
         profileImage: user.profileImage,
         isActive: user.isActive,
         lastLogin: user.lastLogin,
-      },
-      status: {
+      },      status: {
         message: status.message,
         availability: status.availability,
         customEmoji: status.customEmoji,
       },
       stats: {
+        // Combined scores
         totalPoints,
         classesEnrolled: classes.length,
-        assessmentsCompleted,
+        assessmentsCompleted: totalAssessmentsCompleted,
         averageScore,
+        
+        // Test-specific stats
+        tests: {
+          completed: testAssessmentsCompleted,
+          totalScore: testTotalPoints,
+          averageScore: testAverageScore,
+        },
+        
+        // Segmentation test-specific stats
+        segmentationTests: {
+          completed: segmentationTestsCompleted,
+          totalAccuracy: segmentationTotalPoints,
+          averageAccuracy: segmentationAverageAccuracy,
+        },
       },
     });
   } catch (error) {

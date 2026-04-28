@@ -2,6 +2,7 @@
 const User = require('../models/User');
 const Class = require('../models/Class');
 const Test = require('../models/Test');
+const SegmentationTest = require('../models/SegmentationTest');
 
 // @desc    Get all pending teacher approvals
 // @route   GET /api/admin/pending-teachers
@@ -259,6 +260,10 @@ exports.getLeaderboard = async (req, res) => {
     console.log('getLeaderboard called for classId:', classId);
     const tests = await Test.find({ class: classId });
     console.log('Tests found:', tests.length);
+    
+    const segmentationTests = await SegmentationTest.find({ class: classId });
+    console.log('Segmentation tests found:', segmentationTests.length);
+    
     const classData = await Class.findById(classId).populate('students', 'name');
     console.log('Class data:', classData);
     if (!classData) {
@@ -266,28 +271,62 @@ exports.getLeaderboard = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Class not found' });
     }
     console.log('Students in class:', classData.students);
+    
     const leaderboard = await Promise.all(
       classData.students.map(async (student) => {
-        let totalScore = 0;
-        let testsCompleted = 0;
+        // Calculate test scores
+        let testTotalScore = 0;
+        let testCount = 0;
 
         tests.forEach(test => {
           const submission = test.submissions.find(
             sub => sub.student.toString() === student._id.toString()
           );
           if (submission) {
-            totalScore += submission.score;
-            testsCompleted++;
+            testTotalScore += submission.score;
+            testCount++;
+          }
+        });        // Calculate segmentation test accuracy
+        let segmentationTotalAccuracy = 0;
+        let segmentationCount = 0;
+
+        segmentationTests.forEach(segTest => {
+          const submission = segTest.submissions.find(
+            sub => sub.student.toString() === student._id.toString()
+          );
+          if (submission) {
+            let accuracy = 0;
+            if (submission.caseResults && submission.caseResults.length > 0) {
+              const attemptedCases = submission.caseResults.filter(cr => cr.attempted);
+              if (attemptedCases.length > 0) {
+                const avgDice = attemptedCases.reduce((sum, result) => sum + (result.diceScore || 0), 0) / attemptedCases.length;
+                accuracy = Math.round(avgDice);
+              }
+            }
+            segmentationTotalAccuracy += accuracy;
+            segmentationCount++;
           }
         });
 
-        console.log('Student:', student.name, 'Total Score:', totalScore, 'Tests Completed:', testsCompleted);
+        // Combined score
+        const totalScore = testTotalScore + segmentationTotalAccuracy;
+        const totalCompleted = testCount + segmentationCount;
+
+        console.log('Student:', student.name, 'Test Score:', testTotalScore, 'Segmentation Accuracy:', segmentationTotalAccuracy, 'Total Score:', totalScore);
         return {
           userId: student._id,
           name: student.name,
           avatar: student.name.charAt(0).toUpperCase(),
           score: totalScore,
-          testsCompleted,
+          testsCompleted: totalCompleted,
+          tests: {
+            score: testTotalScore,
+            completed: testCount,
+          },
+          segmentationTests: {
+            accuracy: segmentationTotalAccuracy,
+            completed: segmentationCount,
+          },
           isCurrentUser: student._id.toString() === userId
         };
       })

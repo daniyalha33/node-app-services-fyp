@@ -1,5 +1,5 @@
 // controllers/segmentationTestController.js
-const SegmentationTest = require('../models/segmentationTest');
+const SegmentationTest = require('../models/SegmentationTest');
 const Class = require('../models/Class');
 const FormData = require('form-data');
 const fetch = require('node-fetch'); // or use axios if already in your project
